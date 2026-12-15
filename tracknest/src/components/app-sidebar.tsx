@@ -105,7 +105,7 @@ export function AppSidebar({
     {
       label: "Tools",
       icon: Wrench,
-      items: [...(canEdit ? [{ href: "/import", label: "Import and export" }] : []), { href: "/labels", label: "Print labels" }],
+      items: [{ href: "/scan", label: "Scan a QR code" }, ...(canEdit ? [{ href: "/import", label: "Import and export" }] : []), { href: "/labels", label: "Print labels" }],
     },
     { label: "Setup", icon: Settings, href: "/setup" },
   ];
