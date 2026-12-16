@@ -5,12 +5,21 @@ import { useRouter } from "next/navigation";
 import { tagFrom } from "@/lib/tags";
 import { btn, input } from "@/lib/ui";
 
-// Minimal typing for the browser BarcodeDetector API (Chrome/Android, Safari 17+).
+// Minimal typing for the browser BarcodeDetector API (built into Chrome/Android only).
 type Detector = { detect: (src: HTMLVideoElement) => Promise<{ rawValue: string }[]> };
 declare global {
   interface Window {
     BarcodeDetector?: new (opts: { formats: string[] }) => Detector;
   }
+}
+
+// Safari (Mac/iOS) and Firefox have no BarcodeDetector, so load the ZXing WebAssembly ponyfill there.
+// It fetches its .wasm from the jsDelivr CDN on first use.
+async function makeDetector(): Promise<Detector> {
+  const opts = { formats: ["qr_code", "code_128"] };
+  if (window.BarcodeDetector) return new window.BarcodeDetector(opts);
+  const { BarcodeDetector } = await import("barcode-detector/ponyfill");
+  return new BarcodeDetector(opts as ConstructorParameters<typeof BarcodeDetector>[0]);
 }
 
 const REPEAT_MS = 3000; // ignore the same label while it stays in front of the camera
@@ -25,10 +34,10 @@ export function Scanner({ onScan, submitLabel = "Open" }: { onScan?: (tag: strin
   const handler = useRef(onScan);
   const [message, setMessage] = useState("Starting camera…");
   const [cameraOn, setCameraOn] = useState(false);
-  // shortcut: no ZXing fallback yet; browsers without BarcodeDetector (Firefox, older iOS) use typed or USB-scanner entry.
+  // getUserMedia only exists on HTTPS or localhost.
   const unsupported = useSyncExternalStore(
     () => () => {},
-    () => !window.BarcodeDetector,
+    () => !navigator.mediaDevices?.getUserMedia,
     () => false,
   );
 
@@ -49,16 +58,17 @@ export function Scanner({ onScan, submitLabel = "Open" }: { onScan?: (tag: strin
   });
 
   useEffect(() => {
-    if (!window.BarcodeDetector) return;
-    const detector = new window.BarcodeDetector({ formats: ["qr_code", "code_128"] });
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    let stopped = false;
     let stream: MediaStream | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
     let last = { value: "", at: 0 };
     navigator.mediaDevices
       .getUserMedia({ video: { facingMode: "environment" } })
-      .then((s) => {
+      .then(async (s) => {
         stream = s;
-        if (!video.current) return;
+        const detector = await makeDetector();
+        if (stopped || !video.current) return s.getTracks().forEach((t) => t.stop());
         video.current.srcObject = s;
         void video.current.play();
         setCameraOn(true);
@@ -74,6 +84,7 @@ export function Scanner({ onScan, submitLabel = "Open" }: { onScan?: (tag: strin
       })
       .catch(() => setMessage("Camera not available. Allow camera access, or type the tag below."));
     return () => {
+      stopped = true;
       clearInterval(timer);
       stream?.getTracks().forEach((t) => t.stop());
     };
@@ -88,7 +99,7 @@ export function Scanner({ onScan, submitLabel = "Open" }: { onScan?: (tag: strin
         className={`aspect-square w-full max-w-sm rounded-lg bg-black object-cover ${cameraOn ? "" : "hidden"}`}
       />
       <p role="status" aria-live="polite" className="text-sm text-foreground">
-        {unsupported ? "This browser can't scan with the camera. Type the tag below or use a USB scanner." : message}
+        {unsupported ? "The camera needs a secure (https) connection. Type the tag below or use a USB scanner." : message}
       </p>
       <form
         className="flex max-w-sm gap-2"
